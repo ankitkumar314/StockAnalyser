@@ -281,6 +281,25 @@ class ScreenerPEService:
             return pd.DataFrame()
         return df.rename(columns={"value": "nifty500_pe"})
 
+    @staticmethod
+    def get_nifty500_median_pe(days: int = _DEFAULT_DAYS) -> pd.DataFrame:
+        """
+        Returns the Nifty 500's long-run median P/E as a DataFrame with
+        column "nifty500_median_pe" — a slow-moving valuation anchor (the
+        series updates rarely, unlike the daily "Index PE" level).
+        Uses screener company ID 1272615 (https://www.screener.in/company/NIFTY500/).
+        """
+        charts = _fetch_chart(
+            _NIFTY500_ID,
+            q="Index PE-Median Index PE",
+            days=days,
+            consolidated=False,
+        )
+        df = charts.get("Median Index PE", pd.DataFrame())
+        if df.empty:
+            return pd.DataFrame()
+        return df.rename(columns={"value": "nifty500_median_pe"})
+
     def get_all(self) -> Dict[str, pd.DataFrame]:
         """
         Convenience: fetch stock PE, stock PB, Nifty PE, and Nifty500 PE in

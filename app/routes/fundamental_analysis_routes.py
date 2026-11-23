@@ -53,6 +53,10 @@ def get_fundamental_analysis(
     - P/B: screener.in daily Price-to-Book for the stock (stock-only — not
       available for the Nifty 50/500 index pages), forward-filled onto the
       daily index.
+    - Median P/E: screener.in long-run median P/E for the stock and for
+      Nifty 500 (`stock_median_pe`, `nifty500_median_pe`) — a slow-moving
+      valuation anchor pulled from the same chart requests as the PE series
+      above, so it costs no extra screener.in call.
 
     **Prerequisites**
     Run `POST /scrape/get-financial-data` for the ticker at least once so that

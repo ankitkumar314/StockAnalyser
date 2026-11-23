@@ -10,11 +10,13 @@ from app.models.fundamental_analysis import FundamentalAnalysisResponse
 from app.quant.fundamental import (
     NiftyPE,
     Nifty500PE,
+    Nifty500MedianPE,
     NetProfitGrowth,
     OperatingProfitGrowth,
     SalesGrowth,
     Shareholding,
     StockPE,
+    StockMedianPE,
     StockPB,
 )
 from app.quant.fundamental.base import quarter_labels
@@ -129,10 +131,12 @@ class FundamentalAnalysisController:
         except Exception as e:
             logger.warning(f"Could not resolve screener_url for {ticker}: {e}")
 
-        stock_pe    = StockPE(screener_url=screener_url)
-        stock_pb    = StockPB(screener_url=screener_url)
-        nifty_pe    = NiftyPE()
-        nifty500_pe = Nifty500PE()
+        stock_pe           = StockPE(screener_url=screener_url)
+        stock_median_pe    = StockMedianPE(screener_url=screener_url)
+        stock_pb           = StockPB(screener_url=screener_url)
+        nifty_pe           = NiftyPE()
+        nifty500_pe        = Nifty500PE()
+        nifty500_median_pe = Nifty500MedianPE()
 
         # ── 4. Compute quarterly series (mirrors: macd_df = macd.compute(df)) ─
         sales_df = sales_growth.compute(months,      scrape.growth_sales or {})
@@ -140,10 +144,12 @@ class FundamentalAnalysisController:
         np_df    = net_profit_growth.compute(months, scrape.growth_net_profit or {})
         sh_df    = shareholding.compute(months,      scrape.shareholding_pattern or {})
 
-        stock_pe_df = stock_pe.compute()
-        stock_pb_df = stock_pb.compute()
-        nifty_pe_df = nifty_pe.compute()
-        nifty500_df = nifty500_pe.compute()
+        stock_pe_df           = stock_pe.compute()
+        stock_median_pe_df    = stock_median_pe.compute()
+        stock_pb_df           = stock_pb.compute()
+        nifty_pe_df           = nifty_pe.compute()
+        nifty500_df           = nifty500_pe.compute()
+        nifty500_median_pe_df = nifty500_median_pe.compute()
 
         quarterly = pd.concat([sales_df, op_df, np_df, sh_df], axis=1)
         quarterly.columns = [
@@ -170,9 +176,11 @@ class FundamentalAnalysisController:
 
         for pe_df, col in [
             (stock_pe_df, "stock_pe"),
+            (stock_median_pe_df, "stock_median_pe"),
             (stock_pb_df, "stock_pb"),
             (nifty_pe_df, "nifty_pe"),
             (nifty500_df, "nifty500_pe"),
+            (nifty500_median_pe_df, "nifty500_median_pe"),
         ]:
             if not pe_df.empty:
                 daily_fundamentals[col] = (
@@ -212,13 +220,25 @@ class FundamentalAnalysisController:
         if current_pb is None:
             current_pb = stock_pb.latest() and stock_pb.latest().get("stock_pb")
 
+        current_median_pe = _latest("stock_median_pe")
+        if current_median_pe is None:
+            current_median_pe = stock_median_pe.latest() and stock_median_pe.latest().get("stock_median_pe")
+
+        latest_nifty500_median_pe = _latest("nifty500_median_pe")
+        if latest_nifty500_median_pe is None:
+            latest_nifty500_median_pe = (
+                nifty500_median_pe.latest() and nifty500_median_pe.latest().get("nifty500_median_pe")
+            )
+
         return FundamentalAnalysisResponse(
             ticker=ticker.upper(),
             records=records,
             current_pe=current_pe,
+            current_median_pe=current_median_pe,
             current_pb=current_pb,
             latest_nifty_pe=_latest("nifty_pe"),
             latest_nifty500_pe=_latest("nifty500_pe"),
+            latest_nifty500_median_pe=latest_nifty500_median_pe,
             latest_promoter_pct=_latest("promoter_pct"),
             latest_dii_pct=_latest("dii_pct"),
             latest_fii_pct=_latest("fii_pct"),

@@ -29,9 +29,11 @@ Shape returned:
         "fii_pct": 8.3,
         "public_pct": 14.1,
         "stock_pe": null,
+        "stock_median_pe": null,
         "stock_pb": null,
         "nifty_pe": null,
-        "nifty500_pe": null
+        "nifty500_pe": null,
+        "nifty500_median_pe": null
       },
       ...
     ]
@@ -78,6 +80,12 @@ class FundamentalRecord(BaseModel):
     nifty_pe: Optional[float] = None
     nifty500_pe: Optional[float] = None
 
+    # Long-run median P/E — slow-moving valuation anchor, same ffill-daily
+    # treatment. Ratio to the level columns above (e.g. stock_pe /
+    # stock_median_pe) is the feature of interest, not the raw value alone.
+    stock_median_pe: Optional[float] = None
+    nifty500_median_pe: Optional[float] = None
+
 
 class FundamentalAnalysisResponse(BaseModel):
     ticker: str
@@ -85,9 +93,11 @@ class FundamentalAnalysisResponse(BaseModel):
 
     # Convenience snapshot (latest available values)
     current_pe: Optional[float] = None
+    current_median_pe: Optional[float] = None
     current_pb: Optional[float] = None
     latest_nifty_pe: Optional[float] = None
     latest_nifty500_pe: Optional[float] = None
+    latest_nifty500_median_pe: Optional[float] = None
     latest_promoter_pct: Optional[float] = None
     latest_dii_pct: Optional[float] = None
     latest_fii_pct: Optional[float] = None

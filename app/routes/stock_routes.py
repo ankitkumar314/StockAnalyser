@@ -14,8 +14,8 @@ def create_stock(request: StockCreateRequest):
 
 
 @router.get("")
-def get_stocks() -> StockListResponse:
-    return stock_controller.get_all_stocks()
+def get_stocks(limit: int = Query(100, le=1000), offset: int = Query(0, ge=0)) -> StockListResponse:
+    return stock_controller.get_all_stocks(limit=limit, offset=offset)
 
 
 @router.get("/{ticker}", response_model=StockResponse)

@@ -2,62 +2,46 @@ import logging
 import math
 from typing import Dict, List, Optional
 
+import pandas as pd
+
+from app.quant.indicators import ATR, MACD, RSI
+
 logger = logging.getLogger(__name__)
 
-# All compute_* helpers are pure functions over a list of OHLC bars
-# ({date, open, high, low, close, volume}) so they are unit-testable offline.
+# compute_indicators() is a pure function over a list of OHLC bars
+# ({date, open, high, low, close, volume}) so it is unit-testable offline.
+# MACD/RSI/ATR are delegated to app.quant.indicators (the same engine used by
+# TechnicalAnalysisService for the /technical-analysis/{ticker} charts) so the
+# whole app computes one set of numbers for a given stock instead of two.
 # get_indicators() is the online wrapper that fetches 1y daily history from
 # MarketDataService (yfinance) and runs the computation.
+
+
+def _bars_to_df(bars: List[Dict]) -> pd.DataFrame:
+    """OHLC bar dicts (lowercase keys, oldest-first) -> the Open/High/Low/Close/
+    Volume DataFrame app.quant.indicators expects."""
+    df = pd.DataFrame(bars)
+    return df.rename(columns={
+        "open": "Open", "high": "High", "low": "Low",
+        "close": "Close", "volume": "Volume",
+    })
+
+
+def _latest_or_none(indicator, df: pd.DataFrame) -> Optional[Dict[str, float]]:
+    """Run an app.quant.indicators Indicator and return its latest values, or
+    None if there isn't enough history yet (mirrors the old hand-rolled
+    helpers' graceful-degradation contract instead of letting the indicator's
+    ValueError propagate)."""
+    try:
+        return indicator.latest(df)
+    except ValueError:
+        return None
 
 
 def _sma(values: List[float], n: int) -> Optional[float]:
     if len(values) < n:
         return None
     return sum(values[-n:]) / n
-
-
-def _ema_series(values: List[float], n: int) -> List[float]:
-    if not values:
-        return []
-    k = 2 / (n + 1)
-    ema = [values[0]]
-    for v in values[1:]:
-        ema.append(v * k + ema[-1] * (1 - k))
-    return ema
-
-
-def _rsi(closes: List[float], n: int = 14) -> Optional[float]:
-    if len(closes) < n + 1:
-        return None
-    gains, losses = [], []
-    for i in range(1, len(closes)):
-        change = closes[i] - closes[i - 1]
-        gains.append(max(change, 0.0))
-        losses.append(max(-change, 0.0))
-    # Wilder smoothing
-    avg_gain = sum(gains[:n]) / n
-    avg_loss = sum(losses[:n]) / n
-    for i in range(n, len(gains)):
-        avg_gain = (avg_gain * (n - 1) + gains[i]) / n
-        avg_loss = (avg_loss * (n - 1) + losses[i]) / n
-    if avg_loss == 0:
-        return 100.0
-    rs = avg_gain / avg_loss
-    return 100 - (100 / (1 + rs))
-
-
-def _atr(bars: List[Dict], n: int = 14) -> Optional[float]:
-    if len(bars) < n + 1:
-        return None
-    trs = []
-    for i in range(1, len(bars)):
-        high, low = bars[i]["high"], bars[i]["low"]
-        prev_close = bars[i - 1]["close"]
-        trs.append(max(high - low, abs(high - prev_close), abs(low - prev_close)))
-    atr = sum(trs[:n]) / n
-    for i in range(n, len(trs)):
-        atr = (atr * (n - 1) + trs[i]) / n
-    return atr
 
 
 def _max_drawdown(closes: List[float]) -> Optional[float]:
@@ -122,18 +106,14 @@ class TechnicalIndicatorService:
         last_close = closes[-1]
         sma50 = _sma(closes, 50)
         sma200 = _sma(closes, 200)
+        df = _bars_to_df(bars)
 
-        macd_line = None
-        macd_signal = None
-        macd_hist = None
-        if len(closes) >= 35:  # 26 for slow EMA + 9 for signal
-            ema12 = _ema_series(closes, 12)
-            ema26 = _ema_series(closes, 26)
-            macd_series = [a - b for a, b in zip(ema12, ema26)]
-            signal_series = _ema_series(macd_series, 9)
-            macd_line = macd_series[-1]
-            macd_signal = signal_series[-1]
-            macd_hist = macd_line - macd_signal
+        macd_line = macd_signal = macd_hist = None
+        macd_latest = _latest_or_none(MACD(), df)
+        if macd_latest and macd_latest.get("MACD") is not None and macd_latest.get("Signal") is not None:
+            macd_line = macd_latest["MACD"]
+            macd_signal = macd_latest["Signal"]
+            macd_hist = macd_latest["Histogram"]
 
         macd_trend = None
         if macd_line is not None:
@@ -145,8 +125,13 @@ class TechnicalIndicatorService:
 
         high_52w = max(b["high"] for b in bars)
         low_52w = min(b["low"] for b in bars)
-        rsi = _rsi(closes)
-        atr = _atr(bars)
+
+        rsi_latest = _latest_or_none(RSI(), df)
+        rsi = rsi_latest["RSI"] if rsi_latest else None
+
+        atr_latest = _latest_or_none(ATR(), df)
+        atr = atr_latest["ATR"] if atr_latest else None
+
         levels = _swing_levels(bars)
 
         volumes = [b.get("volume", 0) for b in bars]

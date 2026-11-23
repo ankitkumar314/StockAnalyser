@@ -1,7 +1,36 @@
+import logging
+import re
 import requests
 from bs4 import BeautifulSoup
-from typing import List
+from typing import List, Optional
 from utility import calculate_growth
+
+logger = logging.getLogger(__name__)
+
+# Header cells can carry a marker after the date, e.g. "Sep 2026 (S)".
+_MONTH_LABEL = re.compile(r"([A-Za-z]{3})\s*(\d{4})")
+
+# Rows that screener leaves blank for some quarters (many banks only show NPA
+# for a few). Blanks are kept as None so value i still belongs to month i.
+_SPARSE_ROWS = {"Gross NPA %", "Net NPA %"}
+
+
+def _clean_month_label(text: str) -> str:
+    """Reduce e.g. "Sep 2026 (S)" to "Sep2026"; other text just loses its spaces."""
+    match = _MONTH_LABEL.search(text)
+    return "".join(match.groups()) if match else text.replace(" ", "")
+
+
+def _is_number(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _add_rows(a: List, b: List) -> List[float]:
+    """Element-wise sum, or [] when the rows don't line up as plain numbers."""
+    if len(a) != len(b) or not all(map(_is_number, a + b)):
+        return []
+    return [x + y for x, y in zip(a, b)]
+
 
 class ScraperService:
 
@@ -10,8 +39,8 @@ class ScraperService:
             raise ValueError("URL is required")
         self.url = url
 
-    def fetch_html(self) -> str:
-        response = requests.get(self.url)
+    def fetch_html(self, url: Optional[str] = None) -> str:
+        response = requests.get(url or self.url)
         print(response)
 
         response.raise_for_status()
@@ -29,7 +58,7 @@ class ScraperService:
                  continue
              
              months = [
-                 th.get_text(strip=True).replace(" ", "")
+                 _clean_month_label(th.get_text(strip=True))
                  for th in thead.find_all("th")
                  if th.get("data-date-key")
              ]
@@ -76,6 +105,8 @@ class ScraperService:
 
                     val = td.get_text(strip=True).replace(",", "")
                     if not val:
+                        if key in _SPARSE_ROWS:
+                            values.append(None)
                         continue
 
                     if val.endswith("%"):
@@ -86,7 +117,7 @@ class ScraperService:
                         except ValueError:
                             values.append(val)
 
-                if values:
+                if any(v is not None for v in values):
                     section_data[key] = values
 
             if section_data:
@@ -101,8 +132,14 @@ class ScraperService:
         quarters = financial_data.get("quarters", {})
 
 
-        sales = quarters.get("Sales", [])
-        op_profit = quarters.get("Operating Profit", [])
+        # Banks/NBFCs have no "Sales"/"Operating Profit" rows. Their equivalents
+        # are Revenue and Financing Profit + Other Income. Financing Profit alone
+        # is not usable: fee income sits in Other Income, so it is routinely
+        # negative for healthy banks and growth on it would be meaningless.
+        sales = quarters.get("Sales") or quarters.get("Revenue", [])
+        op_profit = quarters.get("Operating Profit") or _add_rows(
+            quarters.get("Financing Profit", []), quarters.get("Other Income", [])
+        )
         net_profit = quarters.get("Net Profit", [])
 
         return {
@@ -163,9 +200,31 @@ class ScraperService:
         return result
 
 
+    @staticmethod
+    def _has_quarterly_data(soup) -> bool:
+        section = soup.find("section", id="quarters")
+        return bool(section and section.select_one("thead th[data-date-key]"))
+
+    def _load_page(self):
+        """
+        Parsed company page. Companies without subsidiaries (e.g. FIVESTAR) have
+        an empty consolidated page, so fall back to the standalone one.
+        """
+        soup = BeautifulSoup(self.fetch_html(), "html.parser")
+        standalone_url = re.sub(r"/consolidated/?$", "/", self.url)
+        if self._has_quarterly_data(soup) or standalone_url == self.url:
+            return soup
+
+        logger.info(f"No consolidated quarterly data at {self.url}; trying {standalone_url}")
+        try:
+            standalone = BeautifulSoup(self.fetch_html(standalone_url), "html.parser")
+        except requests.RequestException as e:
+            logger.warning(f"Standalone fallback failed for {standalone_url}: {e}")
+            return soup
+        return standalone if self._has_quarterly_data(standalone) else soup
+
     def scrape(self) -> dict:
-        html = self.fetch_html()
-        soup = BeautifulSoup(html, "html.parser")
+        soup = self._load_page()
         financial_data = self.parse_all_financial_tables(soup)
         growth_data = self.calculate_financial_growth(financial_data)
         concall_data = self.parse_concalls(soup)

@@ -1,6 +1,7 @@
 """
-StockPE, StockPB, NiftyPE, Nifty500PE computers — data from screener.in
-chart API via ScreenerPEService (no yfinance dependency).
+StockPE, StockMedianPE, StockPB, NiftyPE, Nifty500PE, Nifty500MedianPE
+computers — data from screener.in chart API via ScreenerPEService (no
+yfinance dependency).
 
 Each class follows the FundamentalComputer ABC:
   compute(months, raw) → pd.DataFrame   (date-indexed, native resolution)
@@ -62,6 +63,45 @@ class StockPE(FundamentalComputer):
     def latest(self, months=None, raw=None) -> Optional[dict]:  # type: ignore[override]
         pe = self._svc.get_current_pe()
         return {"stock_pe": pe} if pe is not None else None
+
+
+class StockMedianPE(FundamentalComputer):
+    """
+    Long-run median P/E for a stock from screener.in — a slow-moving
+    valuation anchor (updates far less often than the weekly "Price to
+    Earning" level). Comes from the same chart fetch as StockPE, so using
+    both together costs no extra screener.in request.
+
+    compute() returns a date-indexed DataFrame with column "stock_median_pe".
+    """
+
+    def __init__(
+        self,
+        screener_url: Optional[str] = None,
+        company_id: Optional[str] = None,
+        days: int = 1825,
+        consolidated: bool = True,
+    ):
+        self._svc = ScreenerPEService(
+            screener_url=screener_url,
+            company_id=company_id,
+            days=days,
+            consolidated=consolidated,
+        )
+
+    def compute(self, months: List[str] = None, raw: dict = None) -> pd.DataFrame:  # type: ignore[override]
+        """months / raw unused — data comes from screener.in."""
+        raw_df = self._svc.get_stock_median_pe()
+        if not raw_df.empty:
+            raw_df = raw_df.rename(columns={"median_pe": "stock_median_pe"})
+        return _prepare(raw_df, "stock_median_pe")
+
+    def latest(self, months=None, raw=None) -> Optional[dict]:  # type: ignore[override]
+        df = self.compute()
+        if df.empty:
+            return None
+        vals = df["stock_median_pe"].dropna()
+        return {"stock_median_pe": float(vals.iloc[-1])} if not vals.empty else None
 
 
 class StockPB(FundamentalComputer):
@@ -145,3 +185,27 @@ class Nifty500PE(FundamentalComputer):
             return None
         vals = df["nifty500_pe"].dropna()
         return {"nifty500_pe": float(vals.iloc[-1])} if not vals.empty else None
+
+
+class Nifty500MedianPE(FundamentalComputer):
+    """
+    Long-run median P/E for the Nifty 500 from screener.in — a slow-moving
+    market-valuation anchor. Comes from the same chart fetch as Nifty500PE,
+    so using both together costs no extra screener.in request.
+
+    compute() returns a date-indexed DataFrame with column "nifty500_median_pe".
+    """
+
+    def __init__(self, days: int = 1825):
+        self._days = days
+
+    def compute(self, months: List[str] = None, raw: dict = None) -> pd.DataFrame:  # type: ignore[override]
+        raw_df = ScreenerPEService.get_nifty500_median_pe(self._days)
+        return _prepare(raw_df, "nifty500_median_pe")
+
+    def latest(self, months=None, raw=None) -> Optional[dict]:  # type: ignore[override]
+        df = self.compute()
+        if df.empty:
+            return None
+        vals = df["nifty500_median_pe"].dropna()
+        return {"nifty500_median_pe": float(vals.iloc[-1])} if not vals.empty else None
