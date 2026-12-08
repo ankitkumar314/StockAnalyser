@@ -12,3 +12,12 @@ venv/
 .venv/
 .vscode/
 .kite_access_token
+
+# ML: trained models, caches and reports stay local (only the guide is tracked)
+models/*
+!models/README.md
+.DS_Store
+
+# concall pipeline working files (PDF/text cache, evidence packs, agent answers)
+data/
+ml/

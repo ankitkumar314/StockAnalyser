@@ -9,6 +9,7 @@ from app.agenticAI.Agents.evaluatorAgent import EvaluatorAgent
 from app.agenticAI.langraph import RAGGraph
 from app.agenticAI.langsmith_config import langsmith_config
 from app.services.summary_cache_service import SummaryCacheService
+from app.services.concall_questions import CONCALL_QUESTIONS
 import logging
 
 logger = logging.getLogger(__name__)
@@ -145,13 +146,7 @@ class AgentController:
             if request.doc_id is None or request.doc_id.strip() == "":
                 raise HTTPException(status_code=400, detail="Document ID cannot be empty")
             
-            STATIC_QUESTIONS = [
-                "What are the key business performance highlights discussed in the call, including growth trends, revenue drivers, profitability, and any major changes compared to previous periods?",
-                "What are the most important insights and takeaways from management commentary, including strategic priorities, operational improvements, and key drivers of performance?",
-                "What is the company’s future outlook as discussed in the call, including growth expectations, expansion plans, new initiatives, and key growth drivers?",
-                "What risks, challenges, or uncertainties did management highlight, including market conditions, cost pressures, regulatory risks, or operational constraints?",
-                "What major announcements, strategic initiatives, or upcoming catalysts were discussed that could significantly impact the company’s future performance?",
-            ]
+            STATIC_QUESTIONS = CONCALL_QUESTIONS
 
             cached_answers = SummaryCacheService.get_cached_answers(request.doc_id)
             if cached_answers is not None:

@@ -296,6 +296,7 @@ class ConcallTranscript(Base):
     transcript_url = Column(String)
     quarter_date = Column(Date)
     status = Column(String)
+    transcript_text = Column(Text)  # cleaned transcript text (cache for re-summarising)
     summary_id = Column(Integer, ForeignKey("concall_summary.id", ondelete="SET NULL"))
     stock_id = Column(Integer, ForeignKey("stocks.id", ondelete="CASCADE"))
 
