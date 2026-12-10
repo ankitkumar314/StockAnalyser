@@ -70,22 +70,22 @@ class PortfolioAnalysisService:
     def _generate_summary(self, ticker: str) -> Optional[List[str]]:
         """Scrape latest concall transcript URL, ingest it, run batch-evaluate.
         batch_evaluate persists the answers to concall_summary via SummaryCacheService."""
-        from app.models.agent import PDFIngestRequest, BatchQuestionRequest
+        from app.models.agent import BatchQuestionRequest
 
         scrape_result = self._get_scrape_controller().scrape_for_financial_data(ticker)
-        transcript_url = pick_latest_transcript_url(scrape_result.get("concalls"))
-        if not transcript_url:
+        latest = (scrape_result.get("latest_concalls") or [None])[0]
+        if not latest:
             logger.warning(f"No concall transcript found in scrape data for {ticker}")
             return None
 
-        agent = self._get_agent_controller()
-        ingest = agent.ingest_pdf(PDFIngestRequest(pdf_url=transcript_url, ticker=ticker))
-        batch = agent.batch_evaluate(BatchQuestionRequest(
-            doc_id=ingest.doc_id,
+        batch = self._get_agent_controller().batch_evaluate(BatchQuestionRequest(
             ticker=ticker,
-            quarter_date=TranscriptService._calculate_quarter_date(),
-            concall_url=transcript_url,
+            quarter_date=latest["quarter_date"],
+            concall_url=latest["transcript_url"],
         ))
+        if batch.skipped_reason:
+            logger.info(f"Concall summary for {ticker} not generated: {batch.skipped_reason}")
+            return None
         return [r.answer for r in batch.results]
 
     @staticmethod

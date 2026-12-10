@@ -4,6 +4,7 @@ import requests
 from bs4 import BeautifulSoup
 from typing import List, Optional
 from utility import calculate_growth
+from app.services.concall_calls import latest_concalls
 
 logger = logging.getLogger(__name__)
 
@@ -234,4 +235,8 @@ class ScraperService:
             "data": financial_data,
             "growth": growth_data,
             "concalls": concall_data,
+            "latest_concalls": [
+                {"label": c["label"], "quarter_date": c["quarter_date"].isoformat(), "transcript_url": c["url"]}
+                for c in latest_concalls(concall_data, n=4)
+            ],
         }

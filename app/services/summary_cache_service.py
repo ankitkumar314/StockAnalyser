@@ -1,6 +1,7 @@
-from typing import Optional, List
+from typing import List, Optional, Tuple
 from datetime import date
 from app.database.connection import DatabaseConnection
+from app.database.models import Stock
 from app.database.summary_repository import SummaryRepository
 from app.database.stock_repository import StockRepository
 import logging
@@ -44,7 +45,11 @@ class SummaryCacheService:
         quarter_date: Optional[date] = None,
         concall_url: Optional[str] = None
     ) -> None:
-        """Persist batch-evaluate answers for a doc_id. No-ops if DB is not configured."""
+        """
+        Persist batch-evaluate answers. One row per (stock, quarter): an existing row for that stock and
+        quarter is updated, else a row with this document_id (linking it to the stock and quarter), else a
+        new row. No-ops if DB is not configured.
+        """
         if not DatabaseConnection.is_enabled():
             return
 
@@ -63,9 +68,14 @@ class SummaryCacheService:
 
             answer_kwargs = {field: answers[i] for i, field in enumerate(ANSWER_FIELDS)}
 
-            existing = SummaryRepository.get_by_document_id(session, document_id)
+            existing = None
+            if stock_id and quarter_date:
+                existing = SummaryRepository.get_by_stock_and_quarter(session, stock_id, quarter_date)
+            existing = existing or SummaryRepository.get_by_document_id(session, document_id)
             if existing:
-                SummaryRepository.update(session, existing.id, concall_url=concall_url, **answer_kwargs)
+                link = {"stockid": stock_id, "quarter_date": quarter_date} if stock_id and quarter_date else {}
+                SummaryRepository.update(session, existing.id, concall_url=concall_url or existing.concall_url,
+                                         document_id=document_id, **link, **answer_kwargs)
             else:
                 SummaryRepository.create(
                     session=session,
@@ -77,5 +87,67 @@ class SummaryCacheService:
                 )
         except Exception as e:
             logger.error(f"Error saving cached summary answers for doc_id {document_id}: {str(e)}")
+        finally:
+            session.close()
+
+    # ------------------------------------------------------------------ batch-evaluate guards
+    @staticmethod
+    def get_document_link(document_id: str) -> Optional[Tuple[Optional[str], Optional[date]]]:
+        """(ticker, quarter_date) of the summary row holding this doc_id; None when there is no such row."""
+        if not DatabaseConnection.is_enabled():
+            return None
+        session = DatabaseConnection.get_session()
+        if not session:
+            return None
+        try:
+            summary = SummaryRepository.get_by_document_id(session, document_id)
+            if summary is None:
+                return None
+            return (summary.stock.ticker if summary.stock else None), summary.quarter_date
+        finally:
+            session.close()
+
+    @staticmethod
+    def get_tracking(ticker: str) -> Optional[bool]:
+        """stocks.is_tracking for a ticker; None when the stock is unknown or the DB is not configured."""
+        if not DatabaseConnection.is_enabled():
+            return None
+        session = DatabaseConnection.get_session()
+        if not session:
+            return None
+        try:
+            stock = StockRepository.get_by_ticker(session, ticker)
+            return None if stock is None else bool(stock.is_tracking)
+        finally:
+            session.close()
+
+    @staticmethod
+    def get_quarter_answers(ticker: str, quarter_date: date) -> Optional[Tuple[List[str], str, Optional[str]]]:
+        """
+        Complete answers already stored for (ticker, quarter): (answers, owner_ticker, document_id), or None.
+        Also checks other stock rows with the same screener link (the same company stored twice, e.g.
+        STLTECH and STLTECH-BE), so one company's quarter is never summarised twice.
+        """
+        if not DatabaseConnection.is_enabled():
+            return None
+        session = DatabaseConnection.get_session()
+        if not session:
+            return None
+        try:
+            stock = StockRepository.get_by_ticker(session, ticker)
+            if stock is None:
+                return None
+            candidates = [stock]
+            if stock.screener_link:
+                candidates += [s for s in session.query(Stock).filter(Stock.screener_link == stock.screener_link,
+                                                                      Stock.id != stock.id).order_by(Stock.id)]
+            for s in candidates:
+                summary = SummaryRepository.get_by_stock_and_quarter(session, s.id, quarter_date)
+                if summary is None:
+                    continue
+                answers = [getattr(summary, f) for f in ANSWER_FIELDS]
+                if all((a or "").strip() for a in answers):
+                    return answers, s.ticker, summary.document_id
+            return None
         finally:
             session.close()
