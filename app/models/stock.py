@@ -1,5 +1,5 @@
-from pydantic import BaseModel
-from typing import Optional
+from pydantic import BaseModel, Field
+from typing import List, Optional
 from datetime import datetime
 
 class Stock(BaseModel):
@@ -32,6 +32,7 @@ class StockResponse(BaseModel):
     screener_link: Optional[str] = None
     market_size: Optional[str] = None
     last_stock_price: Optional[int] = None
+    is_tracking: bool = False
     created_at: datetime
     update_at: datetime
     
@@ -42,3 +43,43 @@ class StockResponse(BaseModel):
 class StockListResponse(BaseModel):
     total: int
     stocks: list[StockResponse]
+
+
+# ------------------------------------------------------------------ dashboard tracking (stocks.is_tracking)
+class TrackedStock(BaseModel):
+    """A stock shown on the stock tracker dashboard (stocks.is_tracking = true)."""
+    id: int
+    ticker: str
+    stock_name: str
+    screener_link: Optional[str] = None
+    market_size: Optional[str] = None
+    is_tracking: bool
+
+    class Config:
+        from_attributes = True
+
+
+class TrackedStocksResponse(BaseModel):
+    total: int
+    stocks: List[TrackedStock]
+
+
+class TrackingUpdateRequest(BaseModel):
+    tickers: List[str] = Field(..., min_length=1, description="NSE tickers as stored in stocks.ticker")
+    is_tracking: bool = True
+
+
+class TrackingUpdateResponse(BaseModel):
+    updated: List[str]
+    not_found: List[str]
+    is_tracking: bool
+
+
+class KiteSyncResponse(BaseModel):
+    """Result of matching the Kite holdings to the stocks table."""
+    holdings: int = Field(..., description="Kite holdings with quantity > 0")
+    newly_tracked: List[str]
+    already_tracked: List[str]
+    untracked: List[str] = Field(..., description="Tracked before but no longer held (only when untrack_missing=true)")
+    unmatched_symbols: List[str] = Field(..., description="Kite symbols with no row in the stocks table")
+    total_tracked: int

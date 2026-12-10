@@ -225,6 +225,7 @@ class Stock(Base):
     market_size = Column(String(50))
     last_stock_price = Column(Integer)
     is_active = Column(Integer, default=1)
+    is_tracking = Column(Boolean, nullable=False, default=False, server_default="false")
     created_at = Column(TIMESTAMP, default=func.now())
     update_at = Column(TIMESTAMP, default=func.now(), onupdate=func.now())
 

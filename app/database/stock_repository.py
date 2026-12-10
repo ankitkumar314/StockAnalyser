@@ -1,3 +1,4 @@
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from app.database.models import Stock
 from typing import Optional, List
@@ -103,3 +104,33 @@ class StockRepository:
         except Exception as e:
             logger.error(f"Error searching stocks: {str(e)}")
             return []
+
+    # ------------------------------------------------------------------ dashboard tracking
+    @staticmethod
+    def get_tracked(session: Session) -> List[Stock]:
+        """Stocks shown on the stock tracker dashboard (is_tracking = true), by ticker."""
+        return session.query(Stock).filter(Stock.is_tracking.is_(True)).order_by(Stock.ticker).all()
+
+    @staticmethod
+    def get_by_tickers(session: Session, tickers: List[str]) -> List[Stock]:
+        """Stocks whose ticker matches any of `tickers` (case-insensitive)."""
+        if not tickers:
+            return []
+        wanted = [t.upper() for t in tickers]
+        return session.query(Stock).filter(func.upper(Stock.ticker).in_(wanted)).all()
+
+    @staticmethod
+    def set_tracking(session: Session, stock_ids: List[int], is_tracking: bool) -> int:
+        """Flag / unflag stocks for the dashboard. Commits; returns rows changed."""
+        if not stock_ids:
+            return 0
+        try:
+            n = session.query(Stock).filter(Stock.id.in_(stock_ids)) \
+                .update({Stock.is_tracking: is_tracking, Stock.update_at: datetime.utcnow()},
+                        synchronize_session=False)
+            session.commit()
+            return n
+        except Exception as e:
+            session.rollback()
+            logger.error(f"Error updating is_tracking: {str(e)}")
+            raise

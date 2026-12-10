@@ -1,8 +1,11 @@
 from typing import Dict, Optional
 from fastapi import HTTPException
-from app.models.stock import Stock, StockListResponse, StockUpdateRequest, StockResponse
+from app.models.stock import (Stock, StockListResponse, StockUpdateRequest, StockResponse, KiteSyncResponse,
+                              TrackedStock, TrackedStocksResponse, TrackingUpdateRequest, TrackingUpdateResponse)
 from app.database.connection import DatabaseConnection
 from app.database.stock_repository import StockRepository as DBStockRepository
+from app.services.kite_service import KiteAPIError, KiteNetworkError, KiteTokenExpiredError
+from app.services.stock_service import StockService, StockDBUnavailableError
 import logging
 
 logger = logging.getLogger(__name__)
@@ -143,4 +146,39 @@ class StockController:
         except Exception as e:
             logger.error(f"Error updating stock in DB: {str(e)}")
             raise HTTPException(status_code=500, detail=str(e))
-    
+
+    # ------------------------------------------------------------------ dashboard tracking (stocks.is_tracking)
+    def get_tracked_stocks(self) -> TrackedStocksResponse:
+        try:
+            stocks = [TrackedStock.model_validate(s) for s in StockService.get_tracked_stocks()]
+            return TrackedStocksResponse(total=len(stocks), stocks=stocks)
+        except StockDBUnavailableError as e:
+            raise HTTPException(status_code=503, detail=str(e))
+        except Exception as e:
+            logger.error(f"Error reading tracked stocks: {str(e)}")
+            raise HTTPException(status_code=500, detail="Failed to read tracked stocks")
+
+    def set_tracking(self, request: TrackingUpdateRequest) -> TrackingUpdateResponse:
+        try:
+            result = StockService.set_tracking(request.tickers, request.is_tracking)
+            return TrackingUpdateResponse(is_tracking=request.is_tracking, **result)
+        except StockDBUnavailableError as e:
+            raise HTTPException(status_code=503, detail=str(e))
+        except Exception as e:
+            logger.error(f"Error updating tracking: {str(e)}")
+            raise HTTPException(status_code=500, detail="Failed to update tracking")
+
+    def sync_tracking_from_kite(self, untrack_missing: bool = False) -> KiteSyncResponse:
+        try:
+            return KiteSyncResponse(**StockService.sync_from_kite(untrack_missing=untrack_missing))
+        except KiteTokenExpiredError as e:
+            raise HTTPException(status_code=401, detail=str(e))
+        except KiteNetworkError as e:
+            raise HTTPException(status_code=503, detail=str(e))
+        except KiteAPIError as e:
+            raise HTTPException(status_code=502, detail=f"Zerodha API failure: {str(e)}")
+        except StockDBUnavailableError as e:
+            raise HTTPException(status_code=503, detail=str(e))
+        except Exception as e:
+            logger.error(f"Kite tracking sync failed: {str(e)}")
+            raise HTTPException(status_code=500, detail="Failed to sync tracked stocks from Kite")
